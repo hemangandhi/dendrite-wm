@@ -1,6 +1,6 @@
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use crate::layout::action::{Action, Direction};
+use crate::layout::action::{Action, Direction, ResizeType};
 use crate::render::RenderableElement;
 
 #[derive(Default, Debug)]
@@ -30,6 +30,7 @@ impl FocusSuggestion {
     }
 }
 
+/// In which direction windows will spawn.
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub enum Orientation {
     Vertical,
@@ -41,6 +42,14 @@ impl Orientation {
         match self {
             Orientation::Vertical => Orientation::Horizontal,
             Orientation::Horizontal => Orientation::Vertical,
+        }
+    }
+
+    pub fn supports_movement_in_direction(self, direction: Direction) -> bool {
+        match (self, direction) {
+            (Orientation::Vertical, Direction::Down | Direction::Up) => true,
+            (Orientation::Horizontal, Direction::Left | Direction::Right) => true,
+            _ => false,
         }
     }
 }
@@ -71,6 +80,31 @@ impl<W> Default for DendriteTree<W> {
 impl<W> From<Size<i32, Logical>> for DendriteTree<W> {
     fn from(value: Size<i32, Logical>) -> Self {
         Self::Empty(value)
+    }
+}
+
+impl<W> std::fmt::Debug for DendriteTree<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty(arg0) => f.debug_tuple("Empty").field(arg0).finish(),
+            Self::Leaf { geometry, .. } => {
+                f.debug_struct("Leaf").field("geometry", geometry).finish()
+            }
+            Self::Container {
+                children,
+                geometry,
+                orientation,
+                is_tabbed,
+                last_focus,
+            } => f
+                .debug_struct("Container")
+                .field("children", children)
+                .field("geometry", geometry)
+                .field("orientation", orientation)
+                .field("is_tabbed", is_tabbed)
+                .field("last_focus", last_focus)
+                .finish(),
+        }
     }
 }
 
@@ -313,6 +347,10 @@ impl<W> DendriteTree<W> {
         }
     }
 
+    fn size(&self) -> Size<i32, Logical> {
+        self.geometry().size
+    }
+
     pub fn window_at_path<'a>(&'a self, path: &[usize]) -> Option<&'a W> {
         match (self, path) {
             (DendriteTree::Leaf { window, .. }, []) => Some(window),
@@ -325,15 +363,6 @@ impl<W> DendriteTree<W> {
             }
             (DendriteTree::Container { .. }, []) => None,
             (DendriteTree::Empty(..), _) => None,
-        }
-    }
-
-    pub fn resize_output(&mut self, new_size: Size<i32, Logical>) {
-        match self {
-            DendriteTree::Leaf { geometry, .. } => geometry.size = new_size,
-            // TODO: scale children?
-            DendriteTree::Container { geometry, .. } => geometry.size = new_size,
-            DendriteTree::Empty(s) => *s = new_size,
         }
     }
 
@@ -360,6 +389,33 @@ impl<W> DendriteTree<W> {
 }
 
 impl<W: RenderableElement> DendriteTree<W> {
+    pub fn resize_output(&mut self, new_size: Size<i32, Logical>) {
+        match self {
+            DendriteTree::Leaf { geometry, window } => {
+                geometry.size = new_size;
+                window.set_size(new_size);
+            }
+            DendriteTree::Container {
+                geometry, children, ..
+            } => {
+                let (size_w_ratio, size_h_ratio) = (
+                    (new_size.w as f64) / (geometry.size.w as f64),
+                    (new_size.h as f64) / (geometry.size.h as f64),
+                );
+                for child in children {
+                    let child_size = child.size();
+                    let new_child_size = Size::new(
+                        (size_w_ratio * (child_size.w as f64)) as i32,
+                        (size_h_ratio * (child_size.h as f64)) as i32,
+                    );
+                    child.resize_output(new_child_size);
+                }
+                geometry.size = new_size;
+            }
+            DendriteTree::Empty(s) => *s = new_size,
+        }
+    }
+
     fn set_geometry(&mut self, new_geometry: Rectangle<i32, Logical>) {
         match self {
             DendriteTree::Leaf { geometry, window } => {
@@ -811,7 +867,100 @@ impl<W: RenderableElement> DendriteTree<W> {
         focus.push(0);
     }
 
-    pub fn handle_action(&mut self, focus: &mut Vec<usize>, action: Action) -> Option<Action> {
+    fn handle_resize(
+        &mut self,
+        index: usize,
+        output_size: Size<i32, Logical>,
+        focus: &[usize],
+        parent_orientation: Option<Orientation>,
+        direction: Direction,
+        resize_type: ResizeType,
+    ) -> (bool, Option<Point<i32, Logical>>) {
+        if focus.is_empty() {
+            tracing::warn!("Empty focus in resize!");
+            return (true, None);
+        }
+        if index > focus.len() {
+            tracing::warn!("Index {index} is out of bounds for focus {focus:?}.");
+            return (false, None);
+        }
+
+        if let DendriteTree::Leaf { geometry, .. } = self {
+            if index < focus.len() {
+                tracing::warn!(
+                    "Leaf is not at the end of focus. Got leaf at index {index} in {focus:?}."
+                );
+                return (true, None);
+            }
+
+            if let Some(o) = parent_orientation {
+                if !o.supports_movement_in_direction(direction) {
+                    return (false, None);
+                }
+            } else {
+                tracing::warn!(
+                    "Leaf has no parent? At {index} of {focus:?}. Trying to resize it anyway..."
+                );
+            }
+
+            let new_size = resize_type.apply_to_size(geometry.size, output_size, direction);
+            let delta = Point::new(new_size.w - geometry.size.w, new_size.h - geometry.size.h);
+            self.resize_output(new_size);
+
+            return (true, Some(delta));
+        }
+
+        let DendriteTree::Container {
+            children,
+            orientation,
+            geometry,
+            ..
+        } = self
+        else {
+            tracing::warn!("Neither leaf nor container at {focus:?} (index {index}).");
+            return (true, None);
+        };
+        let (inner_handle, bump_amount) = children[focus[index]].handle_resize(
+            index + 1,
+            geometry.size,
+            focus,
+            Some(*orientation),
+            direction,
+            resize_type,
+        );
+        if let Some(delta) = bump_amount {
+            if focus[index] < children.len() - 1 {
+                // Move everybody "after" the target
+                for child in children.iter_mut().skip(focus[index] + 1) {
+                    child.update_position(delta);
+                }
+            } else {
+                // It's the last one, so move everbody: since the window origin is the top left, that point will also needa move.
+                for child in children.iter_mut() {
+                    child.update_position(Point::new(-delta.x, -delta.y));
+                }
+            }
+        }
+        if inner_handle
+            || !parent_orientation.is_some_and(|p| p.supports_movement_in_direction(direction))
+        {
+            return (inner_handle, None);
+        }
+
+        let new_size = resize_type.apply_to_size(geometry.size, output_size, direction);
+        let delta = Point::new(new_size.w - geometry.size.w, new_size.h - geometry.size.h);
+
+        self.resize_output(new_size);
+
+        return (true, Some(delta));
+    }
+
+    pub fn handle_action(
+        &mut self,
+        focus: &mut Vec<usize>,
+        action: Action,
+        output_size: Size<i32, Logical>,
+    ) -> Option<Action> {
         tracing::info!("Handle {action:?} at {focus:?}");
         match action {
             Action::MoveFocus(d @ Direction::Up)
@@ -834,7 +983,11 @@ impl<W: RenderableElement> DendriteTree<W> {
                 let _ = self.toplevel_destroyed(focus);
                 None
             }
-            // TODO: make the types make this impossible
+            Action::Resize(d, r) => {
+                self.handle_resize(0, output_size, focus.as_ref(), None, d, r);
+                None
+            }
+            // TODO: make the types make this impossible?
             Action::Spawn => Some(Action::Spawn),
         }
     }
@@ -1050,7 +1203,7 @@ mod test {
 
     use crate::layout::action::Action;
     use crate::render::test_render::RenderRecord;
-    use smithay::utils::Size;
+    use smithay::utils::{Logical, Size};
 
     enum TestAction<'a> {
         Act(Action),
@@ -1059,6 +1212,7 @@ mod test {
     }
 
     fn run_actions_from_state(
+        output_size: Size<i32, Logical>,
         actions: &mut [TestAction],
         tree: &mut DendriteTree<TestRenderElement>,
         mut focus: &mut Vec<usize>,
@@ -1066,7 +1220,7 @@ mod test {
         for action in actions {
             match action {
                 TestAction::Act(a) => {
-                    tree.handle_action(&mut focus, *a);
+                    tree.handle_action(&mut focus, *a, output_size);
                 }
                 TestAction::Spawn(i) => {
                     tree.new_toplevel(TestRenderElement::with_id(*i), &focus);
@@ -1087,7 +1241,7 @@ mod test {
         let mut tree = DendriteTree::<TestRenderElement>::default();
         tree.resize_output(Size::new(256, 256));
         let mut focus = vec![];
-        run_actions_from_state(actions, &mut tree, &mut focus);
+        run_actions_from_state(Size::new(256, 265), actions, &mut tree, &mut focus);
         (tree, focus)
     }
 
@@ -1161,6 +1315,7 @@ mod test {
             assert_eq!(focus, vec![1, 0]);
             let mut rendered = vec![];
             run_actions_from_state(
+                Size::new(256, 265),
                 &mut [
                     TestAction::Act(Action::CloseWindow),
                     TestAction::Render(&mut rendered),
@@ -1192,6 +1347,7 @@ mod test {
             ];
             assert_eq!(rendered, expected_render);
             run_actions_from_state(
+                Size::new(256, 265),
                 &mut [
                     TestAction::Act(Action::CloseWindow),
                     TestAction::Act(Action::CloseWindow),
@@ -1536,6 +1692,186 @@ mod test {
                 TestAction::Act(Action::MoveFocus(Direction::Left)),
             ]);
             assert_eq!(focus, [1, 1, 0]);
+        }
+    }
+
+    mod resize {
+        use super::*;
+        use crate::layout::action::{Action, Direction, ResizeType};
+        use smithay::utils::Point;
+
+        #[test]
+        fn test_step_sizes_in_stack() {
+            let mut render_before = vec![];
+            let mut render_after_grow = vec![];
+            let mut render_after_shrink = vec![];
+            let (_tree, focus) = run_actions(&mut [
+                TestAction::Spawn(0),
+                TestAction::Spawn(1),
+                TestAction::Spawn(2),
+                TestAction::Act(Action::MoveFocus(Direction::Up)),
+                TestAction::Act(Action::MoveFocus(Direction::Up)),
+                TestAction::Render(&mut render_before),
+                TestAction::Act(Action::Resize(Direction::Up, ResizeType::Grow)),
+                TestAction::Render(&mut render_after_grow),
+                TestAction::Act(Action::Resize(Direction::Up, ResizeType::Shrink)),
+                TestAction::Render(&mut render_after_shrink),
+            ]);
+            assert_eq!(focus, vec![0]);
+            assert_eq!(
+                render_before,
+                vec![
+                    RenderRecord::Rendered {
+                        id: 0,
+                        coords: Point::new(0, 0),
+                        active: true,
+                        z_index: 29,
+                    },
+                    RenderRecord::Rendered {
+                        id: 1,
+                        coords: Point::new(0, 128),
+                        active: false,
+                        z_index: 29,
+                    },
+                    RenderRecord::Rendered {
+                        id: 2,
+                        coords: Point::new(0, 256),
+                        active: false,
+                        z_index: 29,
+                    },
+                ]
+            );
+            assert_eq!(
+                render_after_grow,
+                vec![
+                    RenderRecord::Rendered {
+                        id: 0,
+                        coords: Point::new(0, 0),
+                        active: true,
+                        z_index: 29,
+                    },
+                    RenderRecord::Rendered {
+                        id: 1,
+                        coords: Point::new(0, 128 + 25),
+                        active: false,
+                        z_index: 29,
+                    },
+                    RenderRecord::Unmapped(2),
+                ]
+            );
+            assert_eq!(
+                render_after_shrink,
+                vec![
+                    RenderRecord::Rendered {
+                        id: 0,
+                        coords: Point::new(0, 0),
+                        active: true,
+                        z_index: 29,
+                    },
+                    RenderRecord::Rendered {
+                        id: 1,
+                        // Floating-point issues?
+                        coords: Point::new(0, 127),
+                        active: false,
+                        z_index: 29,
+                    },
+                    RenderRecord::Rendered {
+                        id: 2,
+                        coords: Point::new(0, 255),
+                        active: false,
+                        z_index: 29,
+                    },
+                ]
+            );
+        }
+
+        #[test]
+        fn test_resize_inside_tree() {
+            let mut render_before = vec![];
+            let mut render_after = vec![];
+            let (_tree, focus) = run_actions(&mut [
+                TestAction::Spawn(0),
+                TestAction::Spawn(1),
+                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Spawn(2),
+                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Spawn(3),
+                TestAction::Spawn(4),
+                TestAction::Render(&mut render_before),
+                TestAction::Act(Action::Resize(Direction::Right, ResizeType::NextSize)),
+                TestAction::Render(&mut render_after),
+            ]);
+            assert_eq!(focus, vec![1, 1, 2]);
+            assert_eq!(
+                render_before,
+                vec![
+                    RenderRecord::Rendered {
+                        id: 0,
+                        coords: Point::new(0, 0),
+                        active: false,
+                        z_index: 29,
+                    },
+                    RenderRecord::Rendered {
+                        id: 1,
+                        coords: Point::new(-128, 128),
+                        active: false,
+                        z_index: 28,
+                    },
+                    RenderRecord::Rendered {
+                        id: 2,
+                        coords: Point::new(128, 0),
+                        active: false,
+                        z_index: 27,
+                    },
+                    RenderRecord::Rendered {
+                        id: 3,
+                        coords: Point::new(128, 128),
+                        active: false,
+                        z_index: 27,
+                    },
+                    RenderRecord::Rendered {
+                        id: 4,
+                        coords: Point::new(128, 128 + 64),
+                        active: true,
+                        z_index: 27,
+                    },
+                ]
+            );
+            assert_eq!(
+                render_after,
+                vec![
+                    RenderRecord::Rendered {
+                        id: 0,
+                        coords: Point::new(0, 0),
+                        active: false,
+                        z_index: 29,
+                    },
+                    RenderRecord::Rendered {
+                        id: 1,
+                        coords: Point::new(-179, 128),
+                        active: false,
+                        z_index: 28,
+                    },
+                    RenderRecord::Rendered {
+                        id: 2,
+                        coords: Point::new(77, 0),
+                        active: false,
+                        z_index: 27,
+                    },
+                    RenderRecord::Rendered {
+                        id: 3,
+                        coords: Point::new(77, 128),
+                        active: false,
+                        z_index: 27,
+                    },
+                    RenderRecord::Rendered {
+                        id: 4,
+                        coords: Point::new(77, 128 + 64),
+                        active: true,
+                        z_index: 27,
+                    },
+                ]
+            );
         }
     }
 }

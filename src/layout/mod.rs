@@ -14,6 +14,7 @@ pub struct Root {
     active_window: Vec<usize>,
     is_dirty: bool,
     windows_to_deactivate: Vec<Window>,
+    output_size: Size<i32, Logical>,
 }
 
 impl From<Size<i32, Logical>> for Root {
@@ -23,6 +24,7 @@ impl From<Size<i32, Logical>> for Root {
             active_window: vec![],
             is_dirty: false,
             windows_to_deactivate: vec![],
+            output_size: value,
         }
     }
 }
@@ -79,7 +81,7 @@ impl Root {
         let old_window = self.tree.window_at_path(&self.active_window).cloned();
         if !self
             .tree
-            .handle_action(&mut self.active_window, action)
+            .handle_action(&mut self.active_window, action, self.output_size)
             .is_none()
         {
             // Move failed or something
@@ -120,6 +122,7 @@ impl Root {
     }
 
     pub fn resize_output(&mut self, new_size: Size<i32, Logical>) {
+        self.output_size = new_size;
         self.tree.resize_output(new_size);
     }
 
