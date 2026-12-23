@@ -20,9 +20,9 @@
           libGL
           libgbm             # TODO: does this replace one of the others?
           vulkan-loader
-          xorg.libX11        # Required if nesting inside X11/Winit backend
-          xorg.libXcursor
-          xorg.libXi
+          libX11        # Required if nesting inside X11/Winit backend
+          libXcursor
+          libXi
         ];
 
         # Developer settings
