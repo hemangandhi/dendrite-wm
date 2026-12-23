@@ -2,6 +2,8 @@
 
 A [smithay](https://github.com/Smithay/smithay)-based WM inspired by [niri](https://github.com/niri-wm/niri).
 
+![An example of the 2D scrolling](docs/2d-scroll-terminals.png)
+
 The name is somewhat inspired by fractals and trees because I'm essentially taking the idea of niri and adding a tree structure, like [i3](https://i3wm.org/)'s.
 
 For now, I'm going to waffle on about these dreams, but eventually this should be some brief user guide.
@@ -14,19 +16,20 @@ For now, I'm going to waffle on about these dreams, but eventually this should b
 ```rust
 enum Orientation { Horizontal, Vertical }
 
-enum Arrangement {
+enum Layout {
     Tiled,
     Tabbed,
     Floating { x: i32, y: i32 }
 }
 
-enum Tree{
+enum DendriteTree{
     Container{
         orientation: Orientation,
         arrangement: Arrangement,
-        children: Vec<Tree>
+        children: Vec<Tree>,
+        geometry: Geometry
     },
-    Leaf(Window /* from like Smithay; but with a size */)
+    Leaf(Window, Geometry)
 }
 ```
 
@@ -78,8 +81,8 @@ The more active TODOs are, in order of complexity or expected difficulty:
 2. [ ] Set up XWayland satellite.
     1. [x] Support XWayland satellite itself
     2. [ ] (Maybe?) Spawn XWayland satellite on startup.
-3. [ ] Support resizing and moving windows around.
-4. [ ] Handle workspaces.
+3. [x] Support resizing and moving windows around.
+4. [x] Implement workspaces.
 5. [ ] Handle multiple outputs.
 
 There's definitely stuff to do after this, but I haven't planned those yet.
@@ -94,3 +97,7 @@ I'm vaguely aware that I ought to:
     2. Also how much of what _I_ need is just "spawn at startup" kinda stuff.
 4. Determine if I want tabbed or floating windows at all. (The point being: if I have this fractal tree thing, is there a reason to have tabs or floating windows.)
 5. Implement that global search thingy?
+6. Look into how to make making regression tests easier?
+    1. Recording windows and what inputs happened?
+    2. How to record the wayland stuff? Protocols et. al?
+7. Figure out what wayland protocols I want to implement and how.

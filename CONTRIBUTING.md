@@ -19,3 +19,8 @@ Prefer rebasing and fast-forward merges.
 ## LLMs?
 
 Personally? No. This is for fun.
+
+## Testing
+
+- `cargo test` has some coverage but it's unclear how much is golden or regression testing vs real unit testing.
+- Run manually and look.
