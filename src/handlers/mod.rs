@@ -93,8 +93,15 @@ impl XdgActivationHandler for DendriteState {
         _token_data: XdgActivationTokenData,
         surface: WlSurface,
     ) {
+        let Some(layout) = self.workspaces.get_mut(&self.active_workspace) else {
+            tracing::warn!(
+                "Not consuming activation token since the layout for active workspace {} could not be found.",
+                self.active_workspace
+            );
+            return;
+        };
         if self.xdg_activation_state.remove_token(&token) {
-            self.layout.focus_surface(surface);
+            layout.focus_surface(surface);
         }
     }
 }
@@ -139,7 +146,14 @@ impl WlrLayerShellHandler for DendriteState {
     }
 
     fn layer_destroyed(&mut self, _surface: smithay::wayland::shell::wlr_layer::LayerSurface) {
-        self.layout.recover_focus();
+        let Some(layout) = self.workspaces.get_mut(&self.active_workspace) else {
+            tracing::warn!(
+                "Not recovering focus after layer destruction since layout for active workspace {} wasn't found",
+                self.active_workspace
+            );
+            return;
+        };
+        layout.recover_focus();
     }
 }
 delegate_layer_shell!(DendriteState);

@@ -8,11 +8,23 @@ use crate::render::RenderData;
 pub mod action;
 mod dendrite_tree;
 
+enum LayoutRenderRequirement {
+    NoRenderingNeeded,
+    Rerender,
+    UnmapAll,
+}
+
+impl Default for LayoutRenderRequirement {
+    fn default() -> Self {
+        LayoutRenderRequirement::NoRenderingNeeded
+    }
+}
+
 #[derive(Default)]
 pub struct Root {
     tree: dendrite_tree::DendriteTree<Window>,
     active_window: Vec<usize>,
-    is_dirty: bool,
+    rerender_requirement: LayoutRenderRequirement,
     windows_to_deactivate: Vec<Window>,
     output_size: Size<i32, Logical>,
 }
@@ -22,7 +34,7 @@ impl From<Size<i32, Logical>> for Root {
         Self {
             tree: value.into(),
             active_window: vec![],
-            is_dirty: false,
+            rerender_requirement: LayoutRenderRequirement::NoRenderingNeeded,
             windows_to_deactivate: vec![],
             output_size: value,
         }
@@ -31,7 +43,13 @@ impl From<Size<i32, Logical>> for Root {
 
 impl Root {
     pub fn render_to_space(&mut self, render_data: &mut RenderData) {
-        if self.is_dirty {
+        if let LayoutRenderRequirement::UnmapAll = self.rerender_requirement {
+            self.tree.unmap_tree(render_data);
+            self.rerender_requirement = LayoutRenderRequirement::NoRenderingNeeded;
+            return;
+        }
+
+        if let LayoutRenderRequirement::Rerender = self.rerender_requirement {
             for w in self.windows_to_deactivate.drain(..) {
                 w.set_activated(false);
             }
@@ -39,7 +57,7 @@ impl Root {
                 w.set_activated(true);
             }
         }
-        self.is_dirty = false;
+        self.rerender_requirement = LayoutRenderRequirement::NoRenderingNeeded;
 
         self.tree.render_to_space_root(
             if self.active_window.is_empty() {
@@ -52,12 +70,12 @@ impl Root {
     }
 
     pub fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        self.is_dirty = true;
+        self.rerender_requirement = LayoutRenderRequirement::Rerender;
         self.tree.new_toplevel(surface, &self.active_window);
     }
 
     pub fn toplevel_destroyed(&mut self, window: &Window) {
-        self.is_dirty = true;
+        self.rerender_requirement = LayoutRenderRequirement::Rerender;
         let Some((suggestion, w)) = self
             .tree
             .path_to_window(window)
@@ -77,7 +95,7 @@ impl Root {
         }
     }
 
-    pub fn handle_action(&mut self, action: action::Action) {
+    pub fn handle_action(&mut self, action: action::LayoutAction) {
         let old_window = self.tree.window_at_path(&self.active_window).cloned();
         if !self
             .tree
@@ -87,7 +105,7 @@ impl Root {
             // Move failed or something
             return;
         }
-        self.is_dirty = true;
+        self.rerender_requirement = LayoutRenderRequirement::Rerender;
         if let Some(w) = old_window {
             self.windows_to_deactivate.push(w);
         }
@@ -97,13 +115,12 @@ impl Root {
         self.tree.window_at_path(&self.active_window)
     }
 
-    // TODO: actually store the focused window somewhere.
     pub fn kill_focus(&mut self) {
         if let Some(w) = self.tree.window_at_path(&self.active_window) {
             self.windows_to_deactivate.push(w.clone());
         }
         self.active_window = vec![];
-        self.is_dirty = true;
+        self.rerender_requirement = LayoutRenderRequirement::Rerender;
     }
 
     pub fn focus_surface(&mut self, surface: WlSurface) {
@@ -118,7 +135,7 @@ impl Root {
         }
         self.active_window = p.into();
         self.tree.apply_focus(&self.active_window);
-        self.is_dirty = true;
+        self.rerender_requirement = LayoutRenderRequirement::Rerender;
     }
 
     pub fn resize_output(&mut self, new_size: Size<i32, Logical>) {
@@ -128,5 +145,12 @@ impl Root {
 
     pub fn recover_focus(&mut self) {
         self.tree.deepen_focus_from_last(&mut self.active_window);
+    }
+
+    pub fn swap_rendering_with(&mut self, target: &mut Self) {
+        self.rerender_requirement = LayoutRenderRequirement::UnmapAll;
+        target.resize_output(self.output_size);
+        target.recover_focus();
+        target.rerender_requirement = LayoutRenderRequirement::Rerender;
     }
 }

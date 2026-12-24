@@ -79,10 +79,12 @@ pub fn init_winit(
                         None,
                     );
                     let scale = 1.0 / output.current_scale().fractional_scale();
-                    state.layout.resize_output(Size::new(
-                        ((size.w as f64) * scale) as i32,
-                        ((size.h as f64) * scale) as i32,
-                    ));
+                    for layout in state.workspaces.values_mut() {
+                        layout.resize_output(Size::new(
+                            ((size.w as f64) * scale) as i32,
+                            ((size.h as f64) * scale) as i32,
+                        ));
+                    }
                 }
                 WinitEvent::Input(event) => state.process_input_event(event),
                 WinitEvent::Redraw => {
@@ -90,8 +92,7 @@ pub fn init_winit(
                     let damage = Rectangle::from_size(size);
 
                     if let Some(kbd) = state.seat.get_keyboard() {
-                        let s = state
-                            .layout
+                        let s = state.workspaces[&state.active_workspace]
                             .get_focused_window()
                             .and_then(|w| w.wl_surface())
                             .map(Cow::into_owned);
@@ -106,7 +107,19 @@ pub fn init_winit(
                         let mut render_elts = vec![];
                         let mut render_data =
                             RenderData::new(&mut state.space, &mut render_elts, renderer);
-                        state.layout.render_to_space(&mut render_data);
+
+                        for workspace_id in state.workspaces_to_clear.drain(..) {
+                            let Some(layout) = state.workspaces.get_mut(&workspace_id) else {
+                                continue;
+                            };
+                            layout.render_to_space(&mut render_data);
+                        }
+
+                        let Some(layout) = state.workspaces.get_mut(&state.active_workspace) else {
+                            return;
+                        };
+
+                        layout.render_to_space(&mut render_data);
                         let output = state.space.outputs().next().unwrap();
                         smithay::desktop::space::render_output::<
                             _,

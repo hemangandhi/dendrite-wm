@@ -1,4 +1,4 @@
-use std::{ffi::OsString, sync::Arc};
+use std::{collections::HashMap, ffi::OsString, sync::Arc};
 
 use smithay::{
     desktop::{PopupManager, Space, Window, WindowSurfaceType},
@@ -49,7 +49,9 @@ pub struct DendriteState {
 
     pub seat: Seat<Self>,
 
-    pub layout: Root,
+    pub workspaces: HashMap<u32, Root>,
+    pub active_workspace: u32,
+    pub workspaces_to_clear: Vec<u32>,
 }
 
 impl DendriteState {
@@ -91,6 +93,7 @@ impl DendriteState {
         let loop_signal = event_loop.get_signal();
         let xdg_activation_state = XdgActivationState::new::<DendriteState>(&dh);
         let viewporter_state = ViewporterState::new::<DendriteState>(&dh);
+        let workspaces = HashMap::from([(1, Root::default())]);
 
         Self {
             start_time,
@@ -111,7 +114,10 @@ impl DendriteState {
             seat,
             xdg_activation_state,
             viewporter_state,
-            layout: Root::default(),
+
+            workspaces,
+            active_workspace: 1, // Hack since most WMs are at 1 and "0" means 10.
+            workspaces_to_clear: vec![],
         }
     }
 

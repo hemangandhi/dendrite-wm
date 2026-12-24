@@ -1,6 +1,6 @@
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-use crate::layout::action::{Action, Direction, ResizeType};
+use crate::layout::action::{Direction, LayoutAction, ResizeType};
 use crate::render::RenderableElement;
 
 #[derive(Default, Debug)]
@@ -474,6 +474,16 @@ impl<W: RenderableElement> DendriteTree<W> {
         render_data: &mut W::Renderer<'a>,
     ) {
         self.render_to_space(active_window, render_data, self.geometry(), 0);
+    }
+
+    pub fn unmap_tree<'a>(&self, render_data: &mut W::Renderer<'a>) {
+        match self {
+            DendriteTree::Leaf { window, .. } => window.unmap(render_data),
+            DendriteTree::Container { children, .. } => {
+                children.iter().for_each(|c| c.unmap_tree(render_data))
+            }
+            _ => {}
+        }
     }
 
     pub fn new_toplevel(&mut self, surface: W::TopLevelSurfaceType, focus: &[usize]) {
@@ -958,37 +968,35 @@ impl<W: RenderableElement> DendriteTree<W> {
     pub fn handle_action(
         &mut self,
         focus: &mut Vec<usize>,
-        action: Action,
+        action: LayoutAction,
         output_size: Size<i32, Logical>,
-    ) -> Option<Action> {
+    ) -> Option<LayoutAction> {
         tracing::info!("Handle {action:?} at {focus:?}");
         match action {
-            Action::MoveFocus(d @ Direction::Up)
-            | Action::MoveFocus(d @ Direction::Down)
-            | Action::MoveFocus(d @ Direction::Left)
-            | Action::MoveFocus(d @ Direction::Right) => self
+            LayoutAction::MoveFocus(d @ Direction::Up)
+            | LayoutAction::MoveFocus(d @ Direction::Down)
+            | LayoutAction::MoveFocus(d @ Direction::Left)
+            | LayoutAction::MoveFocus(d @ Direction::Right) => self
                 .handle_move_focus(focus, 0, d)
-                .map(|d| Action::MoveFocus(d)),
-            Action::MoveNode(d @ Direction::Up)
-            | Action::MoveNode(d @ Direction::Down)
-            | Action::MoveNode(d @ Direction::Left)
-            | Action::MoveNode(d @ Direction::Right) => self
+                .map(|d| LayoutAction::MoveFocus(d)),
+            LayoutAction::MoveNode(d @ Direction::Up)
+            | LayoutAction::MoveNode(d @ Direction::Down)
+            | LayoutAction::MoveNode(d @ Direction::Left)
+            | LayoutAction::MoveNode(d @ Direction::Right) => self
                 .handle_move_node(focus, 0, d)
-                .map(|(d, _w)| Action::MoveNode(d)),
-            Action::MakeInnerTree => {
+                .map(|(d, _w)| LayoutAction::MoveNode(d)),
+            LayoutAction::MakeInnerTree => {
                 self.make_inner_tree(focus, 0);
                 None
             }
-            Action::CloseWindow => {
+            LayoutAction::CloseWindow => {
                 let _ = self.toplevel_destroyed(focus);
                 None
             }
-            Action::Resize(d, r) => {
+            LayoutAction::Resize(d, r) => {
                 self.handle_resize(0, output_size, focus.as_ref(), None, d, r);
                 None
             }
-            // TODO: make the types make this impossible?
-            Action::Spawn => Some(Action::Spawn),
         }
     }
 }
@@ -1201,12 +1209,12 @@ mod test {
         }
     }
 
-    use crate::layout::action::Action;
+    use crate::layout::action::LayoutAction;
     use crate::render::test_render::RenderRecord;
     use smithay::utils::{Logical, Size};
 
     enum TestAction<'a> {
-        Act(Action),
+        Act(LayoutAction),
         Spawn(u32),
         Render(&'a mut Vec<RenderRecord>),
     }
@@ -1257,9 +1265,9 @@ mod test {
             let (_tree, focus) = run_actions(&mut [
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(2),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(3),
                 TestAction::Spawn(4),
                 TestAction::Render(renders.push_mut(vec![])),
@@ -1305,19 +1313,19 @@ mod test {
             let (mut tree, mut focus) = run_actions(&mut [
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(2),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(3),
                 TestAction::Spawn(4),
-                TestAction::Act(Action::MoveFocus(Direction::Left)),
+                TestAction::Act(LayoutAction::MoveFocus(Direction::Left)),
             ]);
             assert_eq!(focus, vec![1, 0]);
             let mut rendered = vec![];
             run_actions_from_state(
                 Size::new(256, 265),
                 &mut [
-                    TestAction::Act(Action::CloseWindow),
+                    TestAction::Act(LayoutAction::CloseWindow),
                     TestAction::Render(&mut rendered),
                 ],
                 &mut tree,
@@ -1349,9 +1357,9 @@ mod test {
             run_actions_from_state(
                 Size::new(256, 265),
                 &mut [
-                    TestAction::Act(Action::CloseWindow),
-                    TestAction::Act(Action::CloseWindow),
-                    TestAction::Act(Action::CloseWindow),
+                    TestAction::Act(LayoutAction::CloseWindow),
+                    TestAction::Act(LayoutAction::CloseWindow),
+                    TestAction::Act(LayoutAction::CloseWindow),
                 ],
                 &mut tree,
                 &mut focus,
@@ -1373,7 +1381,7 @@ mod test {
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
                 TestAction::Render(&mut render_before),
-                TestAction::Act(Action::MoveNode(Direction::Up)),
+                TestAction::Act(LayoutAction::MoveNode(Direction::Up)),
                 TestAction::Render(&mut render_after),
             ]);
 
@@ -1422,13 +1430,13 @@ mod test {
             let (_tree, focus) = run_actions(&mut [
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(2),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(3),
                 TestAction::Spawn(4),
                 TestAction::Render(&mut render_before),
-                TestAction::Act(Action::MoveNode(Direction::Right)),
+                TestAction::Act(LayoutAction::MoveNode(Direction::Right)),
                 TestAction::Render(&mut render_after),
             ]);
 
@@ -1512,11 +1520,11 @@ mod test {
             let (_tree, focus) = run_actions(&mut [
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(2),
-                TestAction::Act(Action::MoveFocus(Direction::Up)),
+                TestAction::Act(LayoutAction::MoveFocus(Direction::Up)),
                 TestAction::Render(&mut render_before),
-                TestAction::Act(Action::MoveNode(Direction::Down)),
+                TestAction::Act(LayoutAction::MoveNode(Direction::Down)),
                 TestAction::Render(&mut render_after),
             ]);
 
@@ -1572,15 +1580,15 @@ mod test {
             let (_tree, focus) = run_actions(&mut [
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(2),
-                TestAction::Act(Action::MoveFocus(Direction::Up)),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MoveFocus(Direction::Up)),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(3),
                 TestAction::Render(&mut render_before),
-                TestAction::Act(Action::MoveNode(Direction::Down)),
+                TestAction::Act(LayoutAction::MoveNode(Direction::Down)),
                 TestAction::Render(&mut render_during),
-                TestAction::Act(Action::MoveNode(Direction::Down)),
+                TestAction::Act(LayoutAction::MoveNode(Direction::Down)),
                 TestAction::Render(&mut render_after),
             ]);
 
@@ -1681,15 +1689,15 @@ mod test {
             let (_tree, focus) = run_actions(&mut [
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(2),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(3),
                 TestAction::Spawn(4),
                 TestAction::Render(&mut render_before),
-                TestAction::Act(Action::MoveNode(Direction::Right)),
+                TestAction::Act(LayoutAction::MoveNode(Direction::Right)),
                 TestAction::Render(&mut render_after),
-                TestAction::Act(Action::MoveFocus(Direction::Left)),
+                TestAction::Act(LayoutAction::MoveFocus(Direction::Left)),
             ]);
             assert_eq!(focus, [1, 1, 0]);
         }
@@ -1697,7 +1705,7 @@ mod test {
 
     mod resize {
         use super::*;
-        use crate::layout::action::{Action, Direction, ResizeType};
+        use crate::layout::action::{Direction, LayoutAction, ResizeType};
         use smithay::utils::Point;
 
         #[test]
@@ -1709,12 +1717,12 @@ mod test {
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
                 TestAction::Spawn(2),
-                TestAction::Act(Action::MoveFocus(Direction::Up)),
-                TestAction::Act(Action::MoveFocus(Direction::Up)),
+                TestAction::Act(LayoutAction::MoveFocus(Direction::Up)),
+                TestAction::Act(LayoutAction::MoveFocus(Direction::Up)),
                 TestAction::Render(&mut render_before),
-                TestAction::Act(Action::Resize(Direction::Up, ResizeType::Grow)),
+                TestAction::Act(LayoutAction::Resize(Direction::Up, ResizeType::Grow)),
                 TestAction::Render(&mut render_after_grow),
-                TestAction::Act(Action::Resize(Direction::Up, ResizeType::Shrink)),
+                TestAction::Act(LayoutAction::Resize(Direction::Up, ResizeType::Shrink)),
                 TestAction::Render(&mut render_after_shrink),
             ]);
             assert_eq!(focus, vec![0]);
@@ -1792,13 +1800,13 @@ mod test {
             let (_tree, focus) = run_actions(&mut [
                 TestAction::Spawn(0),
                 TestAction::Spawn(1),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(2),
-                TestAction::Act(Action::MakeInnerTree),
+                TestAction::Act(LayoutAction::MakeInnerTree),
                 TestAction::Spawn(3),
                 TestAction::Spawn(4),
                 TestAction::Render(&mut render_before),
-                TestAction::Act(Action::Resize(Direction::Right, ResizeType::NextSize)),
+                TestAction::Act(LayoutAction::Resize(Direction::Right, ResizeType::NextSize)),
                 TestAction::Render(&mut render_after),
             ]);
             assert_eq!(focus, vec![1, 1, 2]);

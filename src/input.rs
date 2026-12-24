@@ -17,7 +17,7 @@ use smithay::{
     wayland::xdg_activation::XdgActivationToken,
 };
 
-use crate::layout::action::Action;
+use crate::layout::action::WorkspaceAction;
 use crate::state::DendriteState;
 
 impl DendriteState {
@@ -37,15 +37,40 @@ impl DendriteState {
                     serial,
                     time,
                     |this, mods, keysym| {
-                        let Some(action) = Action::from_key_event(&event, mods, keysym) else {
+                        let Some(action) = WorkspaceAction::from_key_event(&event, mods, &keysym)
+                        else {
                             return FilterResult::Forward;
                         };
 
-                        if let Action::Spawn = action {
-                            let (token, _) = this.xdg_activation_state.create_external_token(None);
-                            spawn_sync("contour", Some(token.clone()));
-                        } else {
-                            this.layout.handle_action(action);
+                        match action {
+                            WorkspaceAction::Spawn => {
+                                let (token, _) = this.xdg_activation_state.create_external_token(None);
+                                spawn_sync("contour", Some(token.clone()));
+                            },
+                            WorkspaceAction::LayoutAction(action) => {
+                                let Some(layout) = this.workspaces.get_mut(&this.active_workspace)
+                                else {
+                                    tracing::warn!(
+                                        "No layout found for active workspace {} to send keypress to.",
+                                        this.active_workspace
+                                    );
+                                    return FilterResult::Forward;
+                                };
+                                layout.handle_action(action);
+                            },
+                            WorkspaceAction::FocusWorkspace(i) if i != this.active_workspace => {
+                                // Remove and insert to satisfy the borrow checker.
+                                if let Some(mut old) = this.workspaces.remove(&this.active_workspace) {
+                                    old.swap_rendering_with(this.workspaces.entry(i).or_default());
+                                    this.workspaces.insert(this.active_workspace, old);
+                                    this.workspaces_to_clear.push(this.active_workspace);
+                                } else {
+                                    tracing::warn!("No layout for former active workspace {}, so data for new workspace {} may be incorrect.", this.active_workspace, i);
+                                    this.workspaces.entry(i).or_default();
+                                }
+                                this.active_workspace = i;
+                            }
+                            WorkspaceAction::FocusWorkspace(_old_active_workspace) => {}
                         }
 
                         return FilterResult::Intercept(());

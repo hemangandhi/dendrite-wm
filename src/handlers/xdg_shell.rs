@@ -40,7 +40,14 @@ impl XdgShellHandler for DendriteState {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        self.layout.new_toplevel(surface);
+        if let Some(layout) = self.workspaces.get_mut(&self.active_workspace) {
+            layout.new_toplevel(surface);
+        } else {
+            tracing::warn!(
+                "Could not make new top level since active workspace {} is not found.",
+                self.active_workspace
+            );
+        }
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
@@ -140,7 +147,14 @@ impl XdgShellHandler for DendriteState {
             return;
         };
 
-        self.layout.kill_focus();
+        let Some(layout) = self.workspaces.get_mut(&self.active_workspace) else {
+            tracing::warn!(
+                "Grab: can't get layout for active workspace {}",
+                self.active_workspace
+            );
+            return;
+        };
+        layout.kill_focus();
 
         // No double-grab and no grabbing by popups that can't take the keyboard.
         if self.seat.input_method().keyboard_grabbed()
@@ -161,7 +175,14 @@ impl XdgShellHandler for DendriteState {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         let window = Window::new_wayland_window(surface);
-        self.layout.toplevel_destroyed(&window);
+        let Some(layout) = self.workspaces.get_mut(&self.active_workspace) else {
+            tracing::warn!(
+                "Can't destroy top level since layout for active workspace {} is not found",
+                self.active_workspace
+            );
+            return;
+        };
+        layout.toplevel_destroyed(&window);
     }
 }
 
@@ -236,14 +257,21 @@ impl DendriteState {
             return;
         };
 
-        if self
-            .layout
+        let Some(layout) = self.workspaces.get_mut(&self.active_workspace) else {
+            tracing::warn!(
+                "Stopped handling commit since layout for active workspace {} couldn't be found",
+                self.active_workspace
+            );
+            return;
+        };
+
+        if layout
             .get_focused_window()
             .and_then(|w| w.wl_surface())
             .map(|s| *s != popup_surface)
             .unwrap_or(false)
         {
-            self.layout.kill_focus();
+            layout.kill_focus();
             let Some(k) = self.seat.get_keyboard() else {
                 tracing::warn!("No keyboard");
                 return;
