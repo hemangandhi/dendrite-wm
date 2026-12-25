@@ -175,14 +175,16 @@ impl XdgShellHandler for DendriteState {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         let window = Window::new_wayland_window(surface);
-        let Some(layout) = self.workspaces.get_mut(&self.active_workspace) else {
-            tracing::warn!(
-                "Can't destroy top level since layout for active workspace {} is not found",
-                self.active_workspace
-            );
-            return;
-        };
-        layout.toplevel_destroyed(&window);
+        let mut found_window = false;
+        for layout in self.workspaces.values_mut() {
+            if layout.toplevel_destroyed(&window) {
+                found_window = true;
+                break;
+            }
+        }
+        if !found_window {
+            tracing::warn!("Destroyed top-level not found in any workspace.");
+        }
     }
 }
 

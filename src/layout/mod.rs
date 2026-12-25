@@ -74,25 +74,26 @@ impl Root {
         self.tree.new_toplevel(surface, &self.active_window);
     }
 
-    pub fn toplevel_destroyed(&mut self, window: &Window) {
+    /// Destroy a top-level if it's found. Returns whether the top-level was found.
+    pub fn toplevel_destroyed(&mut self, window: &Window) -> bool {
         self.rerender_requirement = LayoutRenderRequirement::Rerender;
         let Some((suggestion, w)) = self
             .tree
             .path_to_window(window)
             .map(|(s, w)| (s, w.clone()))
         else {
-            tracing::warn!("Destroyed toplevel wasn't in tree.");
-            return;
+            return false;
         };
 
         let mut path: Vec<usize> = suggestion.into();
         let needs_focus_update = path == self.active_window;
-        let _d = self.tree.toplevel_destroyed(&mut path);
+        let _needs_path_adjustment = self.tree.toplevel_destroyed(&mut path);
         // If the old window was focused, update the focus.
         if needs_focus_update {
             self.windows_to_deactivate.push(w);
             self.active_window = path;
         }
+        return true;
     }
 
     pub fn handle_action(&mut self, action: action::LayoutAction) {
@@ -150,7 +151,11 @@ impl Root {
     pub fn swap_rendering_with(&mut self, target: &mut Self) {
         self.rerender_requirement = LayoutRenderRequirement::UnmapAll;
         target.resize_output(self.output_size);
-        target.recover_focus();
+        // The assumption is that this happened because of some kill
+        // while the workspace wasn't focused.
+        if target.active_window.is_empty() {
+            target.recover_focus();
+        }
         target.rerender_requirement = LayoutRenderRequirement::Rerender;
     }
 }
