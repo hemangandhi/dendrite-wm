@@ -1,12 +1,13 @@
 # Dendrite
 
-A [smithay](https://github.com/Smithay/smithay)-based WM inspired by [niri](https://github.com/niri-wm/niri).
+A [smithay](https://github.com/Smithay/smithay)-based WM aiming to be an unholy alloy of [niri](https://github.com/niri-wm/niri) and [i3](https://i3wm.org/).
 
 ![An example of the 2D scrolling](docs/2d-scroll-terminals.png)
 
-The name is somewhat inspired by fractals and trees because I'm essentially taking the idea of niri and adding a tree structure, like [i3](https://i3wm.org/)'s.
+The name is somewhat inspired by fractals and trees because I'm essentially taking the idea of niri and adding a tree structure, like i3's.
+(Though unlike niri's developers and many of the users, I'm a philistine, so the animations and aesthetics are not going to be nearly as nice.)
 
-For now, I'm going to waffle on about these dreams, but eventually this should be some brief user guide.
+For now, I'm going to waffle on about my dreams, but eventually this should be some brief user guide.
 
 ## The premise
 
@@ -16,7 +17,7 @@ For now, I'm going to waffle on about these dreams, but eventually this should b
 ```rust
 enum Orientation { Horizontal, Vertical }
 
-enum Layout {
+enum Arrangement {
     Tiled,
     Tabbed,
     Floating { x: i32, y: i32 }
@@ -26,7 +27,7 @@ enum DendriteTree{
     Container{
         orientation: Orientation,
         arrangement: Arrangement,
-        children: Vec<Tree>,
+        children: Vec<DendriteTree>,
         geometry: Geometry
     },
     Leaf(Window, Geometry)
@@ -84,6 +85,7 @@ The more active TODOs are, in order of complexity or expected difficulty:
 3. [x] Support resizing and moving windows around.
 4. [x] Implement workspaces.
 5. [ ] Handle multiple outputs.
+    1. [ ] Pay off the tech debt in testing workspaces.
 
 There's definitely stuff to do after this, but I haven't planned those yet.
 I'm vaguely aware that I ought to:
