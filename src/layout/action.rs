@@ -21,6 +21,11 @@ pub enum ResizeType {
 const SIZES_LIST: [f32; 4] = [0.3, 0.5, 0.7, 1.0];
 const RESIZE_STEP_SIZE: f32 = 0.1;
 
+// TODO: figure out a more principled way to manage this.
+// This has been empirically found and 1e-3 feels rather high
+// (intuitively, though, it is roughly a pixel on a 1080p screen, right?).
+const SIZE_EPSILON: f32 = 1.0e-3_f32;
+
 impl ResizeType {
     pub fn apply_to_size(
         self,
@@ -35,7 +40,7 @@ impl ResizeType {
         let new_ratio = match self {
             ResizeType::NextSize => *SIZES_LIST
                 .iter()
-                .filter(|s| child_ratio < **s)
+                .filter(|s| child_ratio < **s - SIZE_EPSILON)
                 .next()
                 .unwrap_or(&SIZES_LIST[0]),
             ResizeType::Shrink => (child_ratio - RESIZE_STEP_SIZE).max(0.0),
